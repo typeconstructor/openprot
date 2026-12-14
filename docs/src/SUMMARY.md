@@ -46,5 +46,6 @@
     * [Platform Driver and Board](./design/orchestrator/platform-driver.md)
   * [Caliptra MCU](./design/caliptra-mcu/README.md)
     * [MCI Events and Errors](./design/caliptra-mcu/mci-events.md)
+    * [Supervision](./design/caliptra-mcu/supervision.md)
     * [MCU Mailbox](./design/caliptra-mcu/mcu-mailbox.md)
     * [Flash Partition Service](./design/caliptra-mcu/flash-partition-service.md)

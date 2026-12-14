@@ -123,59 +123,17 @@ restarts the watchdog and writes the `RESET_REQUEST` register of the MCI to
 ask for the reset. Caliptra makes this request when it is about to replace
 the image in MCU SRAM.
 
-When a process calls the `debug_shutdown` syscall, the kernel calls the
-`shutdown` function of the image. The runtime image turns interrupts off,
-writes the code that the process passed to word 0 of
-`FW_EXTENDED_ERROR_INFO` and the name of the thread that made the syscall to
-words 1 to 4, writes the code `0xf000_0002` to `FW_ERROR_FATAL`, stops the
-watchdog and spins. The function is `stop_after_shutdown` in
-`product/caliptra_mcu/fatal_stop.rs`.
-
-A service of the runtime image calls `debug_shutdown` when it detects an
-error that it cannot handle. A service that faults cannot: the kernel ends
-the process and the other processes run on. The `supervisor` process of the
-image holds a `process` object for each service and waits for any of them to
-end. It then asks for a shutdown with a code that names the service, and
-starts no service again. The thread in the details is that of the
-supervisor. The loop is the crate `services/supervisor/fail-stop`.
-
-A process that panics does not end, so the supervisor does not see it, and
-it does not call `debug_shutdown` itself. The panic handler that Pigweed generates for a `multi_process_app`
-is shared by the processes of the app. With
-`third_party/pigweed/multi_process_app_panic.patch` it asks
-for a shutdown with the line of the panic before it spins. The details do
-not have the file of the panic: the thread in words 1 to 4 and the sources
-of the image narrow it down. The patch applies to
-every image of the repository: in an image that does not define `shutdown`,
-the kernel's default runs and panics.
+When a process asks the kernel to shut down, the image writes the code
+`0xf000_0002` to `FW_ERROR_FATAL` and details to `FW_EXTENDED_ERROR_INFO`,
+stops the watchdog and spins. [Supervision](./supervision.md) says which
+processes ask and why.
 
 ### Fatal error codes
 
 | `FW_ERROR_FATAL` | Meaning | `FW_EXTENDED_ERROR_INFO` |
 |---|---|---|
 | `0xf000_0001` | An event that stops the image interrupted the MCU. | Word 0: the pending error events that stop the image, as bits of `ErrorEvents`. Word 1: the pending aggregated fatal errors that stop the image, as bits of `AggregatedErrors`. Words 2 to 7: 0. |
-| `0xf000_0002` | A process asked the kernel to shut down. | Word 0: the code that the process passed to `debug_shutdown`, see below. Words 1 to 4: the first 16 bytes of the name of the thread that made the syscall, in ASCII, the first byte in the low byte of word 1, with zeros after a shorter name. Words 5 to 7: 0. |
-
-Word 0 of the details of `0xf000_0002` is an error code of `util/error`: a
-module in the upper 16 bits, which reads as two ASCII letters, and a value of
-the module in the lower 16 bits.
-
-| Word 0 | Who asked | Value |
-|---|---|---|
-| `0x4b45_....` (`KE`) | A process that detected an error for which it has no code of its own, or the supervisor when one of its syscalls failed | The `pw_status` code of the error, 1 to 16. |
-| `0x4d43_....` (`MC`) | `mctp_control` | The code of `services/mctp/control` for the error, for example a refused endpoint ID. |
-| `0x5356_....` (`SV`) | The supervisor | A process that it watches ended. Bits 15 to 8: 1 if the process exited, 2 if it faulted or was terminated. Bits 7 to 0: the index of the process in the supervisor's list; in the runtime image 0 is `i3c_server`, 1 is `mctp_server` and 2 is `mctp_control`. |
-| `0x504e_....` (`PN`) | The panic handler of an app | The line of the panic in its source file: 0 if the panic has no location, and `0xffff` for a line above that. The thread in words 1 to 4 is the one that panicked. |
-
-A service passes the code of another module when it has one for the error.
-For example, when the supervisor sees `mctp_server` fault, the SoC reads
-`0x5356_0201` in word 0 and `supervisor_threa` in words 1 to 4. When
-`mctp_server` panics at line 212, it reads `0x504e_00d4` and
-`mctp_server_thre`.
-
-`i3c_server` and `mctp_server` report the `pw_status` error that ended their
-loop in the module `KE`, and `mctp_control` does so for a failure of its
-listener. They have no codes of their own for these errors.
+| `0xf000_0002` | A process asked the kernel to shut down. | The reason and the thread that asked; see [What the SoC sees](./supervision.md#what-the-soc-sees). |
 
 The codes are in the range that caliptra-mcu-sw keeps for vendors
 (`McuError::new_vendor`). The ROM writes its own codes to the same register;
@@ -325,13 +283,9 @@ The only notification that the image enables is `CPTRA_MCU_RESET_REQUEST`.
 | `//product/caliptra_mcu/peripherals:mci_test` | The driver against a model of the registers. It runs on the build machine. |
 | `//product/caliptra_mcu/tests/mci:mci_test` | The driver on the MCU: an interrupt from each of the four groups, raised through the trigger registers. |
 | `//product/caliptra_mcu/runtime:runtime_test` | The runtime image. The test program raises Caliptra's request and checks that the image resets the MCU. It raises an error event and reads the fatal code and the details from the MCI, then checks that the image no longer answers Caliptra's request. |
-| `//product/caliptra_mcu/tests/shutdown:shutdown_test` | An image with the `shutdown` function of the runtime image and one process, which calls `debug_shutdown`. The test program reads the fatal code and the details from the MCI, then checks that the process does not run on and that the watchdog is stopped. |
-| `//product/caliptra_mcu/tests/panic_stop:panic_stop_test` | An image with the `shutdown` function of the runtime image and one process, which panics. The test program reads the fatal code, the line of the panic and the name of the thread from the MCI, then checks that the watchdog is stopped. |
-| `//product/caliptra_mcu/tests/fail_stop:fail_stop_test` | An image with the `shutdown` function of the runtime image, the loop of its supervisor and one process, which executes an illegal instruction. The test program reads the fatal code, the code of the supervisor and the name of its thread from the MCI, then checks that the process does not run on and that the watchdog is stopped. |
 
 The test program of the runtime test runs outside the MCU and reaches the
-MCI registers through the hardware model of caliptra-mcu-sw, as those of the
-shutdown, panic-stop and fail-stop tests do. The last five
+MCI registers through the hardware model of caliptra-mcu-sw. The last two
 tests have an `_emulator` and an `_fpga` target each:
 
 ```bash
@@ -350,12 +304,5 @@ The tests have these limits:
   [caliptra-mcu-sw issue 2378](https://github.com/chipsalliance/caliptra-mcu-sw/issues/2378).
 - The runtime test raises the `INTERNAL` error event. None of these tests
   raises an aggregated fatal error against the runtime image.
-- No test makes a service of the runtime image call `debug_shutdown`, panic,
-  fault or exit. The shutdown, panic-stop and fail-stop tests run the same
-  functions in images of their own.
-- The fail-stop test makes a process fault. No test makes a supervised
-  process exit.
-- The supervisor does not see a service that stops making progress and does
-  not end.
 - None of these tests resets the subsystem after the image has stopped to
   check what the image logs and acknowledges when it starts again.

@@ -40,6 +40,8 @@ lists them.
 - [**MCI events and errors**](./mci-events.md): the events and errors that
   the MCI reports, what causes each one, and what the runtime image does
   about it.
+- [**Supervision**](./supervision.md): what the runtime image does when one
+  of its processes fails, and what the SoC reads in the MCI afterwards.
 - [**MCU mailbox**](./mcu-mailbox.md): how an agent of the SoC sends a
   command to the MCU, and what the mailbox driver does.
 - [**Flash partition service**](./flash-partition-service.md): how the
